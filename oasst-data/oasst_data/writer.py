@@ -2,9 +2,10 @@ import gzip
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, TextIO
+from typing import Iterable, Optional, TextIO
 
 from oasst_data.schemas import ExportMessageNode, ExportMessageTree
+from oasst_data.validator import validate_message_tree
 
 
 def default_serializer(obj):
@@ -65,3 +66,45 @@ def write_messages(
         # write one message per line
         for message in messages:
             write_message(file, message, exclude_none)
+
+
+def write_validated_trees(
+    output_file_name: str | Path,
+    trees: Iterable[ExportMessageTree],
+    exclude_none: bool = False,
+    skip_invalid: bool = True,
+    max_text_length: Optional[int] = None,
+) -> dict:
+    """
+    Write message trees to file with optional validation.
+
+    Args:
+        output_file_name: Path to output file
+        trees: Trees to write
+        exclude_none: Whether to exclude None fields
+        skip_invalid: If True, skip invalid trees; if False, raise on invalid
+        max_text_length: Max text length for validation (None to use default)
+
+    Returns:
+        Dict with counts of written and skipped trees
+    """
+    written = 0
+    skipped = 0
+
+    with open_jsonl_write(output_file_name) as file:
+        for tree in trees:
+            validation_args = {"tree": tree}
+            if max_text_length:
+                validation_args["max_text_length"] = max_text_length
+
+            result = validate_message_tree(**validation_args)
+
+            if result.is_valid:
+                write_tree(file, tree, exclude_none)
+                written += 1
+            elif skip_invalid:
+                skipped += 1
+            else:
+                raise ValueError(f"Invalid tree {tree.message_tree_id}: {result.errors}")
+
+    return {"written": written, "skipped": skipped}
